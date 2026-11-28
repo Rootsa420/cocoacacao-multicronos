@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Diagnóstico CocoaCacao</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#1e130e;color:#f5e9dc;margin:0;padding:14px}
+h1{font-size:18px}
+.r{background:#2d1f17;border-radius:10px;padding:10px;margin:8px 0;font-size:14px;word-break:break-word}
+.ok{border-left:5px solid #43a047}.mal{border-left:5px solid #e53935}.av{border-left:5px solid #fb8c00}
+button{width:100%;padding:14px;margin:6px 0;font-size:16px;border:0;border-radius:10px;background:#5d4037;color:#fff}
+button.p{background:#d9a066;color:#2d1f17;font-weight:700}
+#test{position:fixed;inset:0;background:#1762a5;display:none;align-items:center;justify-content:center;z-index:9}
+#test img{width:80vmin}
+</style></head><body>
+<h1>🍫 Diagnóstico CocoaCacao multicronos</h1>
+<button class="p" id="fz">🔄 Forzar actualización (borra caché, conserva tus relojes)</button>
+<button id="ts">▶ Probar el GIF 3 segundos</button>
+<button id="rr">🔁 Repetir diagnóstico</button>
+<div id="out"></div>
+<div id="test"><img id="timg" alt=""></div>
+<script>
+const out=document.getElementById('out');
+function add(t,c){const d=document.createElement('div');d.className='r '+c;d.textContent=t;out.appendChild(d)}
+async function get(u,bin){
+  const r=await fetch(u+'?nocache='+Date.now(),{cache:'no-store'});
+  return {r:r,body:bin?new Uint8Array(await r.arrayBuffer()):await r.text()};
+}
+function chk(texto,cond,ok,mal){add(cond?ok:mal,cond?'ok':'mal')}
+
+async function diag(){
+  out.innerHTML='';
+  add('Dirección: '+location.href.split('?')[0],'av');
+  add('Modo: '+(matchMedia('(display-mode: standalone)').matches?'app instalada (standalone)':'navegador'),'av');
+
+  // index.html
+  try{
+    const x=await get('index.html');
+    add('index.html: HTTP '+x.r.status,x.r.ok?'ok':'mal');
+    chk('',x.body.includes('id="splash"'),'index.html tiene el bloque splash ✔','index.html NO tiene el bloque splash ✘ (falta pegarlo debajo de <body>)');
+    chk('',x.body.includes('splash.gif'),'index.html apunta a splash.gif ✔','index.html no menciona splash.gif ✘');
+  }catch(e){add('No pude leer index.html: '+e.message,'mal')}
+
+  // style.css
+  try{
+    const x=await get('style.css');
+    chk('',x.body.includes('#splash'),'style.css tiene los estilos de #splash ✔','style.css NO tiene los estilos de #splash ✘');
+  }catch(e){add('No pude leer style.css','mal')}
+
+  // app.js
+  try{
+    const x=await get('app.js');
+    chk('',x.body.includes("getElementById('splash')"),'app.js tiene el código del splash ✔','app.js NO tiene el código del splash ✘ (falta pegarlo al final)');
+  }catch(e){add('No pude leer app.js','mal')}
+
+  // sw.js
+  try{
+    const x=await get('sw.js');
+    chk('',x.body.includes('splash.gif'),'sw.js incluye splash.gif en su lista ✔','sw.js no incluye splash.gif (no es grave, pero conviene)');
+  }catch(e){add('No pude leer sw.js','mal')}
+
+  // manifest
+  try{
+    const x=await get('manifest.webmanifest');
+    const m=JSON.parse(x.body);
+    const nombres=(m.icons||[]).map(i=>i.src).join(', ');
+    add('manifest: '+nombres,nombres.includes('icon-maskable-512.png')?'ok':'av');
+  }catch(e){add('No pude leer el manifest','mal')}
+
+  // GIF
+  try{
+    const x=await get('splash.gif',true);
+    const b=x.body;
+    add('splash.gif: HTTP '+x.r.status+', tipo '+x.r.headers.get('content-type')+', '+Math.round(b.length/1024)+' KB',x.r.ok?'ok':'mal');
+    const sig=String.fromCharCode.apply(null,b.slice(0,6));
+    const w=b[6]|(b[7]<<8),h=b[8]|(b[9]<<8);
+    let f=0;for(let i=0;i<b.length-2;i++)if(b[i]===0x21&&b[i+1]===0xF9&&b[i+2]===0x04)f++;
+    chk('',sig.indexOf('GIF8')===0,'Cabecera GIF correcta ('+sig+', '+w+'x'+h+', ≈'+f+' cuadros; esperado 480x480 y 25) ✔','El archivo NO es un GIF válido ✘ (se subió mal o con otro nombre)');
+    const url=URL.createObjectURL(new Blob([b],{type:'image/gif'}));
+    await new Promise(function(res){
+      const im=new Image();
+      im.onload=function(){add('El navegador decodifica el GIF ✔ ('+im.naturalWidth+'x'+im.naturalHeight+')','ok');res()};
+      im.onerror=function(){add('El navegador NO puede abrir el GIF ✘','mal');res()};
+      im.src=url;
+    });
+  }catch(e){add('No pude leer splash.gif ✘ (nombre o carpeta incorrectos): '+e.message,'mal')}
+
+  // íconos
+  for(const n of ['icon-192.png','icon-512.png','icon-maskable-512.png']){
+    try{const r=await fetch(n+'?nocache='+Date.now(),{cache:'no-store'});add(n+': HTTP '+r.status,r.ok?'ok':'mal')}
+    catch(e){add(n+': no se pudo leer','mal')}
+  }
+
+  // service worker y cachés
+  if('serviceWorker' in navigator){
+    const regs=await navigator.serviceWorker.getRegistrations();
+    add('Service workers registrados: '+regs.length,'av');
+    const ks=await caches.keys();
+    add('Cachés guardadas: '+(ks.join(', ')||'ninguna'),'av');
+    for(const k of ks){
+      const c=await caches.open(k);
+      const m=(await c.match('index.html'))||(await c.match('./'));
+      if(m){
+        const t=await m.text();
+        const tiene=t.includes('id="splash"');
+        add('Caché '+k+': su index.html guardado '+(tiene?'TIENE':'NO TIENE')+' splash',tiene?'ok':'mal');
+      }
+    }
+  }
+}
+
+document.getElementById('rr').onclick=diag;
+document.getElementById('fz').onclick=async function(){
+  add('Borrando service worker y cachés…','av');
+  if('serviceWorker' in navigator){
+    const regs=await navigator.serviceWorker.getRegistrations();
+    for(const r of regs)await r.unregister();
+  }
+  if(window.caches){
+    for(const k of await caches.keys())await caches.delete(k);
+  }
+  add('Listo. Abriendo la app actualizada…','ok');
+  setTimeout(function(){location.href='index.html?v='+Date.now()},900);
+};
+document.getElementById('ts').onclick=function(){
+  const t=document.getElementById('test');
+  document.getElementById('timg').src='splash.gif?t='+Date.now();
+  t.style.display='flex';
+  setTimeout(function(){t.style.display='none'},3000);
+};
+diag();
+</script></body></html>
