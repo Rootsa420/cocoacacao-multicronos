@@ -211,3 +211,11 @@ function card(i){
 
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
 render();
+(function(){
+  const sp=document.getElementById('splash'),im=sp.querySelector('img');
+  let ok=false;
+  const ocultar=()=>{if(ok)return;ok=true;sp.classList.add('off');setTimeout(()=>sp.remove(),500)};
+  let t=setTimeout(ocultar,4500);
+  const iniciar=()=>{clearTimeout(t);setTimeout(ocultar,3000)};
+  if(im.complete)iniciar();else{im.onload=iniciar;im.onerror=ocultar}
+})();
