@@ -1,5 +1,5 @@
 const C='cocoacacao-v1';
-const F=['./','index.html','style.css','app.js','manifest.webmanifest','icon-192.png','icon-512.png'];
+const F=['./','index.html','style.css','app.js','manifest.webmanifest','icon-192.png','icon-512.png','icon-maskable-512.png','splash.gif'];
 self.addEventListener('install',e=>{
   e.waitUntil(caches.open(C).then(c=>Promise.all(F.map(f=>c.add(f).catch(()=>{})))));
   self.skipWaiting();
