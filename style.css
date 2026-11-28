@@ -1,0 +1,34 @@
+:root{--bg:#1e130e;--card:#2d1f17;--tx:#f5e9dc;--ac:#d9a066}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,sans-serif;padding-bottom:80px}
+header{position:sticky;top:0;background:#3e2723;padding:10px;z-index:5}
+h1{font-size:18px;margin:0 0 8px}
+.bar{display:flex;gap:6px}
+button{background:#5d4037;color:var(--tx);border:0;border-radius:10px;padding:10px 12px;font-size:15px;min-height:44px}
+.bar button{flex:1}
+button.p{background:var(--ac);color:#2d1f17;font-weight:700}
+#filtros{display:flex;gap:6px;overflow-x:auto;padding-top:8px}
+.chip{padding:6px 10px;border-radius:99px;background:#5d4037;font-size:13px;white-space:nowrap}
+.chip.on{background:var(--ac);color:#2d1f17}
+.al{background:#c62828;padding:8px 10px;margin-top:8px;border-radius:10px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+section{margin:12px 10px;border-left:5px solid var(--c);background:#26190f;border-radius:12px;padding:8px}
+.gh{display:flex;justify-content:space-between;align-items:center;gap:4px}
+.gh h2{font-size:17px;margin:0}
+.gh button{padding:6px 9px;min-height:38px}
+.card{background:var(--card);border-radius:12px;padding:10px;margin-top:8px}
+.card.run{outline:2px solid var(--ac)}
+.card.done{outline:2px solid #e53935}
+.top{display:flex;justify-content:space-between;gap:8px}
+.tags span{font-size:12px;color:var(--ac);margin-right:6px}
+.time{font-size:44px;font-weight:700;font-variant-numeric:tabular-nums;text-align:center;margin:6px 0}
+.btns{display:flex;gap:6px}
+.btns button{flex:1;padding:8px 4px}
+.vacio{opacity:.6;font-size:13px;padding:8px}
+dialog{background:#2d1f17;color:var(--tx);border:0;border-radius:14px;width:92%;max-width:420px}
+dialog::backdrop{background:#000a}
+.f label{display:block;margin:8px 0;font-size:14px}
+.f input,.f select{width:100%;padding:10px;font-size:16px;border-radius:8px;border:1px solid #5d4037;background:#1e130e;color:var(--tx)}
+.f input[type=checkbox]{width:auto;margin-right:8px}
+.hms{display:flex;gap:6px}
+.row{display:flex;gap:8px;margin-top:12px}
+.row button{flex:1}
