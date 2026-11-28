@@ -2,11 +2,18 @@ const K='cocoacacao-multicronos-v1';
 const $=s=>document.querySelector(s);
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let S=load(),filtro=null,ringing=new Set(),ctx=null,keepOsc=null,lock=null,lastBeep=0;
+const CFG0={wake:false,keep:true,sound:true,float:false};
+let S=load(),filtro=null,ringing=new Set(),ctx=null,keepOsc=null,lock=null,lastBeep=0,depth=0,lastPush='';
 
+function fix(d){
+  d.cfg=Object.assign({},CFG0,d.cfg||{});
+  d.items=d.items||[];
+  d.items.forEach(i=>{i.cmds=i.cmds||[];i.fired=i.fired||[]});
+  return d;
+}
 function load(){
-  try{const d=JSON.parse(localStorage.getItem(K));if(d&&d.groups)return d}catch(e){}
-  return{groups:[{id:uid(),name:'General',color:'#8d5524'}],items:[],cfg:{wake:false,keep:true,sound:true}};
+  try{const d=JSON.parse(localStorage.getItem(K));if(d&&d.groups)return fix(d)}catch(e){}
+  return fix({groups:[{id:uid(),name:'General',color:'#8d5524'}],items:[]});
 }
 const save=()=>localStorage.setItem(K,JSON.stringify(S));
 const elapsed=i=>i.acc+(i.start?Date.now()-i.start:0);
@@ -46,6 +53,7 @@ async function wake(on){
   }catch(e){}
 }
 async function notify(t,b,tag,quiet){
+  if(window.AndroidBridge){if(!quiet)AndroidBridge.notificar(t,b);return}
   if(!('Notification'in window)||Notification.permission!=='granted'||!navigator.serviceWorker)return;
   const r=await navigator.serviceWorker.ready;
   r.showNotification(t,{body:b,tag,icon:'icon-192.png',badge:'icon-192.png',silent:!!quiet,
@@ -53,24 +61,82 @@ async function notify(t,b,tag,quiet){
 }
 document.addEventListener('visibilitychange',async()=>{
   if(!navigator.serviceWorker)return;
-  if(document.hidden){
-    const n=S.items.filter(i=>i.start).length;
-    if(n)notify('🍫 '+n+' reloj(es) en marcha','Toca para volver a CocoaCacao multicronos','run',true);
-  }else{
-    const r=await navigator.serviceWorker.ready;
-    (await r.getNotifications({tag:'run'})).forEach(n=>n.close());
-  }
+  try{
+    if(document.hidden){
+      const n=S.items.filter(i=>i.start).length;
+      if(n)notify('🍫 '+n+' reloj(es) en marcha','Toca para volver a CocoaCacao multicronos','run',true);
+    }else{
+      const r=await navigator.serviceWorker.ready;
+      (await r.getNotifications({tag:'run'})).forEach(n=>n.close());
+    }
+  }catch(e){}
 });
 
+/* ---------- comandos entre relojes ---------- */
+function due(i,c){
+  const e=elapsed(i);
+  if(c.w==='at')return e>=c.at*1000;
+  if(c.w==='rem')return i.type==='timer'&&e>=i.dur-c.at*1000;
+  return false;
+}
+function refired(i){
+  i.fired=(i.start||i.acc>0)?i.cmds.map((c,k)=>due(i,c)?k:-1).filter(k=>k>=0):[];
+}
+function fire(c){
+  if(depth>8)return;
+  depth++;
+  try{
+    (c.t||[]).forEach(id=>{
+      const x=S.items.find(y=>y.id===id);if(!x)return;
+      if(c.a==='start')play(x);
+      else if(c.a==='pause')pause(x);
+      else if(c.a==='reset')reset(x);
+      else if(c.a==='toggle'){x.start?pause(x):play(x)}
+    });
+  }finally{depth--}
+}
+function emit(i,w){(i.cmds||[]).forEach(c=>{if(c.w===w)fire(c)})}
+function limpiar(ids){
+  S.items.forEach(x=>{
+    x.cmds=x.cmds.map(c=>({...c,t:c.t.filter(t=>!ids.includes(t))})).filter(c=>c.t.length);
+    refired(x);
+  });
+}
+
 /* ---------- motor de tiempo ---------- */
+function play(i){
+  if(i.start)return;
+  if(i.type==='timer'&&elapsed(i)>=i.dur)i.acc=0;
+  if(i.acc===0)i.fired=[];
+  i.start=Date.now();i.done=false;ringing.delete(i.id);
+  emit(i,'start');
+}
+function pause(i){
+  if(!i.start)return;
+  i.acc=elapsed(i);i.start=null;
+  emit(i,'pause');
+}
+function reset(i){
+  i.acc=0;i.start=null;i.done=false;i.fired=[];ringing.delete(i.id);
+  emit(i,'reset');
+}
+function push(){
+  if(!window.AndroidBridge)return;
+  const j=JSON.stringify(S.items.map(i=>({id:i.id,n:i.name,t:fmt(shown(i)),r:!!i.start,d:!!i.done,a:ringing.has(i.id)})));
+  if(j!==lastPush){lastPush=j;AndroidBridge.estado(j)}
+}
 function tick(){
   let run=false,changed=false;
   S.items.forEach(i=>{
     if(!i.start)return;
     run=true;
-    if(i.type==='timer'&&elapsed(i)>=i.dur){
+    i.cmds.forEach((c,k)=>{
+      if((c.w==='at'||c.w==='rem')&&!i.fired.includes(k)&&due(i,c)){i.fired.push(k);changed=true;fire(c)}
+    });
+    if(i.start&&i.type==='timer'&&elapsed(i)>=i.dur){
       i.acc=i.dur;i.start=null;i.done=true;ringing.add(i.id);changed=true;
       notify('⏰ '+i.name+' terminó','Temporizador finalizado','fin-'+i.id,false);
+      emit(i,'finish');
     }
   });
   if(changed){save();render();return}
@@ -81,18 +147,12 @@ function tick(){
     lastBeep=Date.now();beep();
     if(navigator.vibrate)navigator.vibrate([300,150,300]);
   }
+  push();
 }
 const worker=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),500)'])));
 worker.onmessage=tick;
 
 /* ---------- acciones ---------- */
-function play(i){
-  if(i.type==='timer'&&elapsed(i)>=i.dur){i.acc=0}
-  i.start=Date.now();i.done=false;
-}
-function pause(i){if(i.start){i.acc=elapsed(i);i.start=null}}
-function reset(i){i.acc=0;i.start=null;i.done=false;ringing.delete(i.id)}
-
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-a],[data-f]');
   if(!b)return;
@@ -104,20 +164,34 @@ document.addEventListener('click',e=>{
   if(a==='play')play(it);
   else if(a==='pause')pause(it);
   else if(a==='reset')reset(it);
+  else if(a==='cmd')emit(it,'manual');
   else if(a==='edit'){iDlg(it);return}
-  else if(a==='del'){if(confirm('¿Borrar "'+it.name+'"?'))S.items=S.items.filter(x=>x!==it);else return}
-  else if(a==='gplay')gi.forEach(play);
-  else if(a==='gpause')gi.forEach(pause);
-  else if(a==='greset')gi.forEach(reset);
+  else if(a==='del'){
+    if(confirm('¿Borrar "'+it.name+'"?')){S.items=S.items.filter(x=>x!==it);limpiar([id])}else return;
+  }
+  else if(a==='gplay')gi.forEach(x=>play(x));
+  else if(a==='gpause')gi.forEach(x=>pause(x));
+  else if(a==='greset')gi.forEach(x=>reset(x));
   else if(a==='gedit'){gDlg(gr);return}
   else if(a==='gdel'){
     if(confirm('¿Borrar el grupo "'+gr.name+'" y sus '+gi.length+' reloj(es)?')){
-      S.items=S.items.filter(x=>x.g!==id);S.groups=S.groups.filter(x=>x!==gr);
+      S.items=S.items.filter(x=>x.g!==id);S.groups=S.groups.filter(x=>x!==gr);limpiar(gi.map(x=>x.id));
     }else return;
   }
   else if(a==='silence')ringing.clear();
   save();render();
 });
+
+/* control desde la ventana flotante nativa */
+window.flotante={
+  alternar(id){
+    const i=S.items.find(x=>x.id===id);if(!i)return;
+    if(ringing.has(id))ringing.delete(id);
+    else if(i.start)pause(i);
+    else play(i);
+    save();render();
+  }
+};
 
 /* ---------- diálogos ---------- */
 function dialog(title,body,ok){
@@ -137,6 +211,28 @@ function gDlg(g){
       save();render();
     });
 }
+const WH=[['manual','⚡ Al tocar su botón ⚡'],['start','Al iniciar'],['pause','Al pausar'],['reset','Al reiniciar'],['finish','Al terminar (temporizador)'],['at','Al transcurrir…'],['rem','Cuando falten… (temporizador)']];
+const AC=[['start','Iniciar'],['pause','Pausar'],['reset','Reiniciar'],['toggle','Alternar (iniciar/pausar)']];
+function cmHTML(list){
+  const gname=id=>(S.groups.find(g=>g.id===id)||{}).name||'';
+  return list.map(c=>{
+    const mm=Math.floor((c.at||0)/60),ss=(c.at||0)%60;
+    return '<div class="cm"><label>Cuándo<select class="w">'+WH.map(o=>'<option value="'+o[0]+'"'+(o[0]===c.w?' selected':'')+'>'+o[1]+'</option>').join('')+'</select></label>'+
+    '<div class="tm hms" style="display:'+((c.w==='at'||c.w==='rem')?'flex':'none')+'"><input class="mi" type="number" min="0" placeholder="min" value="'+mm+'"><input class="se" type="number" min="0" placeholder="seg" value="'+ss+'"></div>'+
+    '<label>Acción<select class="a">'+AC.map(o=>'<option value="'+o[0]+'"'+(o[0]===c.a?' selected':'')+'>'+o[1]+'</option>').join('')+'</select></label>'+
+    '<details><summary>Sobre qué relojes ('+c.t.length+')</summary>'+
+    (S.items.length?S.items.map(x=>'<label class="ck"><input type="checkbox" class="tk" value="'+x.id+'"'+(c.t.includes(x.id)?' checked':'')+'>'+esc(x.name)+' <small>&nbsp;'+esc(gname(x.g))+'</small></label>').join(''):'<small>Aún no hay relojes</small>')+
+    '</details><button class="rm" type="button">Quitar comando</button></div>';
+  }).join('');
+}
+function cmCollect(){
+  return [...document.querySelectorAll('#cm .cm')].map(r=>({
+    w:r.querySelector('.w').value,
+    at:(+r.querySelector('.mi').value||0)*60+(+r.querySelector('.se').value||0),
+    a:r.querySelector('.a').value,
+    t:[...r.querySelectorAll('.tk:checked')].map(x=>x.value)
+  }));
+}
 function iDlg(i){
   if(!S.groups.length){alert('Primero crea un grupo');return}
   const s=i&&i.type==='timer'?Math.floor(i.dur/1000):300;
@@ -146,17 +242,20 @@ function iDlg(i){
     '<label>Nombre<input id="n"></label>'+
     '<label>Grupo<select id="g">'+opts+'</select></label>'+
     '<label>Etiquetas (separadas por coma)<input id="tg"></label>'+
-    '<div id="dd"><label>Duración (h / min / seg)</label><div class="hms"><input id="h" type="number" min="0" placeholder="h"><input id="m" type="number" min="0" placeholder="min"><input id="s" type="number" min="0" placeholder="seg"></div></div>',
+    '<div id="dd"><label>Duración (h / min / seg)</label><div class="hms"><input id="h" type="number" min="0" placeholder="h"><input id="m" type="number" min="0" placeholder="min"><input id="s" type="number" min="0" placeholder="seg"></div></div>'+
+    '<label>⚡ Comandos sobre otros relojes</label><div id="cm"></div><button id="addc" type="button">+ Comando</button>',
     ()=>{
       const n=$('#n').value.trim();if(!n)return false;
       const type=$('#ty').value;
       const dur=(+$('#h').value*3600+ +$('#m').value*60+ +$('#s').value)*1000;
       if(type==='timer'&&dur<=0){alert('Pon una duración');return false}
       const tags=$('#tg').value.split(',').map(x=>x.trim().replace(/^#/,'')).filter(Boolean);
+      const cmds=cmCollect().filter(c=>c.t.length);
       if(i){
-        if(i.type!==type)reset(i);
-        Object.assign(i,{type,name:n,g:$('#g').value,tags,dur});
-      }else S.items.push({id:uid(),type,name:n,g:$('#g').value,tags,dur,acc:0,start:null,done:false});
+        if(i.type!==type){i.acc=0;i.start=null;i.done=false;i.fired=[];ringing.delete(i.id)}
+        Object.assign(i,{type,name:n,g:$('#g').value,tags,dur,cmds});
+        refired(i);
+      }else S.items.push({id:uid(),type,name:n,g:$('#g').value,tags,dur,acc:0,start:null,done:false,cmds,fired:[]});
       save();render();
     });
   $('#ty').value=i?i.type:'timer';
@@ -166,16 +265,41 @@ function iDlg(i){
   $('#h').value=Math.floor(s/3600);$('#m').value=Math.floor(s%3600/60);$('#s').value=s%60;
   const vis=()=>{$('#dd').style.display=$('#ty').value==='timer'?'block':'none'};
   $('#ty').onchange=vis;vis();
+  let cm=i?JSON.parse(JSON.stringify(i.cmds||[])):[];
+  const pintar=()=>{
+    $('#cm').innerHTML=cmHTML(cm);
+    document.querySelectorAll('#cm .w').forEach(sel=>sel.onchange=()=>{
+      sel.closest('.cm').querySelector('.tm').style.display=(sel.value==='at'||sel.value==='rem')?'flex':'none';
+    });
+    document.querySelectorAll('#cm .rm').forEach((bt,k)=>bt.onclick=()=>{cm=cmCollect();cm.splice(k,1);pintar()});
+  };
+  $('#addc').onclick=()=>{cm=cmCollect();cm.push({w:'manual',at:60,a:'start',t:[]});pintar()};
+  pintar();
 }
 function aDlg(){
-  const c=S.cfg;
+  const c=S.cfg,nat=!!window.AndroidBridge;
   dialog('Ajustes',
     '<label><input type="checkbox" id="k" '+(c.keep?'checked':'')+'>Mantener activo en segundo plano</label>'+
     '<label><input type="checkbox" id="w" '+(c.wake?'checked':'')+'>Mantener pantalla encendida mientras corre</label>'+
     '<label><input type="checkbox" id="so" '+(c.sound?'checked':'')+'>Sonido de alarma</label>'+
-    '<button id="pn">🔔 Permitir notificaciones</button>',
-    ()=>{c.keep=$('#k').checked;c.wake=$('#w').checked;c.sound=$('#so').checked;save()});
-  $('#pn').onclick=()=>{unlock();Notification.requestPermission()};
+    (nat?'<label><input type="checkbox" id="fl" '+(c.float?'checked':'')+'>Ventana flotante sobre otras apps</label>':'<button id="pn">🔔 Permitir notificaciones</button>')+
+    '<button id="bk">📋 Copiar respaldo</button><button id="rs">📥 Restaurar respaldo</button>',
+    ()=>{
+      c.keep=$('#k').checked;c.wake=$('#w').checked;c.sound=$('#so').checked;
+      if(nat){c.float=$('#fl').checked;AndroidBridge.flotar(c.float)}
+      save();
+    });
+  if($('#pn'))$('#pn').onclick=()=>{unlock();Notification.requestPermission()};
+  $('#bk').onclick=async()=>{
+    const j=JSON.stringify(S);
+    try{await navigator.clipboard.writeText(j);alert('Respaldo copiado. Pégalo en una nota para guardarlo.')}
+    catch(e){prompt('Copia este respaldo:',j)}
+  };
+  $('#rs').onclick=()=>{
+    const t=prompt('Pega aquí tu respaldo:');if(!t)return;
+    try{const d=JSON.parse(t);if(!d.groups||!d.items)throw 0;S=fix(d);save();$('#dlg').close();render()}
+    catch(e){alert('Respaldo no válido')}
+  };
 }
 $('#btnGrupo').onclick=()=>{unlock();gDlg()};
 $('#btnItem').onclick=()=>{unlock();iDlg()};
@@ -202,17 +326,24 @@ function render(){
   tick();
 }
 function card(i){
+  const nc=i.cmds.length,man=i.cmds.some(c=>c.w==='manual');
   return '<div class="card '+(i.start?'run':'')+(i.done?' done':'')+'"><div class="top"><b>'+esc(i.name)+'</b><span>'+(i.type==='timer'?'⏳':'⏱')+'</span></div>'+
-    '<div class="tags">'+i.tags.map(t=>'<span>#'+esc(t)+'</span>').join('')+'</div>'+
+    '<div class="tags">'+i.tags.map(t=>'<span>#'+esc(t)+'</span>').join('')+(nc?'<span>⚡'+nc+'</span>':'')+'</div>'+
     '<div class="time" id="t-'+i.id+'">'+fmt(shown(i))+'</div><div class="btns">'+
     (i.start?'<button data-a="pause" data-id="'+i.id+'">⏸ Pausa</button>':'<button class="p" data-a="play" data-id="'+i.id+'">▶ Iniciar</button>')+
-    '<button data-a="reset" data-id="'+i.id+'">⟲</button><button data-a="edit" data-id="'+i.id+'">✏️</button><button data-a="del" data-id="'+i.id+'">🗑</button></div></div>';
+    '<button data-a="reset" data-id="'+i.id+'">⟲</button>'+
+    (man?'<button data-a="cmd" data-id="'+i.id+'">⚡</button>':'')+
+    '<button data-a="edit" data-id="'+i.id+'">✏️</button><button data-a="del" data-id="'+i.id+'">🗑</button></div></div>';
 }
 
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+if(window.AndroidBridge)AndroidBridge.flotar(!!S.cfg.float);
 render();
+
+/* ---------- pantalla de inicio (GIF 3 s) ---------- */
 (function(){
-  const sp=document.getElementById('splash'),im=sp.querySelector('img');
+  const sp=document.getElementById('splash');if(!sp)return;
+  const im=sp.querySelector('img');
   let ok=false;
   const ocultar=()=>{if(ok)return;ok=true;sp.classList.add('off');setTimeout(()=>sp.remove(),500)};
   let t=setTimeout(ocultar,4500);
