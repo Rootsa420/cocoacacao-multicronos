@@ -276,6 +276,35 @@ function iDlg(i){
   $('#addc').onclick=()=>{cm=cmCollect();cm.push({w:'manual',at:60,a:'start',t:[]});pintar()};
   pintar();
 }
+function leer(t){
+  t=String(t||'').replace(/[\u200B-\u200D\uFEFF]/g,'').trim();
+  const a=t.indexOf('{'),b=t.lastIndexOf('}');
+  if(a<0||b<a)return{error:'No encontré un respaldo en el texto ('+t.length+' caracteres). Debe empezar con { y terminar con }.'};
+  const cuerpo=t.slice(a,b+1);
+  const intentos=[cuerpo,cuerpo.replace(/[“”„‟]/g,'"').replace(/[‘’]/g,"'")];
+  let ultimo='';
+  for(const x of intentos){
+    try{
+      const d=JSON.parse(x);
+      if(!d.groups||!d.items)return{error:'El texto es válido pero no parece un respaldo de CocoaCacao.'};
+      return{d:fix(d)};
+    }catch(e){ultimo=e.message}
+  }
+  return{error:'El texto está incompleto o alterado ('+t.length+' caracteres leídos). Detalle: '+ultimo};
+}
+function rDlg(){
+  const nat=!!window.AndroidBridge;
+  dialog('Restaurar respaldo',
+    '<label>Pega aquí el respaldo<textarea id="rt" rows="8" style="width:100%;font-size:13px;background:#1e130e;color:inherit;border:1px solid #5d4037;border-radius:8px;padding:8px"></textarea></label>'+
+    (nat?'':'<label>…o elige el archivo .json<input id="rf" type="file" accept=".json,.txt,application/json,text/plain"></label>')+
+    '<p id="re" style="color:#ef9a9a;font-size:13px"></p>',
+    ()=>{
+      const r=leer($('#rt').value);
+      if(r.error){$('#re').textContent=r.error;return false}
+      S=r.d;save();render();
+    });
+  if($('#rf'))$('#rf').onchange=async e=>{const f=e.target.files[0];if(f)$('#rt').value=await f.text()};
+}
 function aDlg(){
   const c=S.cfg,nat=!!window.AndroidBridge;
   dialog('Ajustes',
@@ -283,7 +312,9 @@ function aDlg(){
     '<label><input type="checkbox" id="w" '+(c.wake?'checked':'')+'>Mantener pantalla encendida mientras corre</label>'+
     '<label><input type="checkbox" id="so" '+(c.sound?'checked':'')+'>Sonido de alarma</label>'+
     (nat?'<label><input type="checkbox" id="fl" '+(c.float?'checked':'')+'>Ventana flotante sobre otras apps</label>':'<button id="pn">🔔 Permitir notificaciones</button>')+
-    '<button id="bk">📋 Copiar respaldo</button><button id="rs">📥 Restaurar respaldo</button>',
+    '<button id="bk">📋 Copiar respaldo</button>'+
+    (nat?'':'<button id="bf">💾 Guardar respaldo en archivo</button>')+
+    '<button id="rs">📥 Restaurar respaldo</button>',
     ()=>{
       c.keep=$('#k').checked;c.wake=$('#w').checked;c.sound=$('#so').checked;
       if(nat){c.float=$('#fl').checked;AndroidBridge.flotar(c.float)}
@@ -292,14 +323,16 @@ function aDlg(){
   if($('#pn'))$('#pn').onclick=()=>{unlock();Notification.requestPermission()};
   $('#bk').onclick=async()=>{
     const j=JSON.stringify(S);
-    try{await navigator.clipboard.writeText(j);alert('Respaldo copiado. Pégalo en una nota para guardarlo.')}
+    try{await navigator.clipboard.writeText(j);alert('Respaldo copiado ('+j.length+' caracteres). Pégalo en una nota para guardarlo.')}
     catch(e){prompt('Copia este respaldo:',j)}
   };
-  $('#rs').onclick=()=>{
-    const t=prompt('Pega aquí tu respaldo:');if(!t)return;
-    try{const d=JSON.parse(t);if(!d.groups||!d.items)throw 0;S=fix(d);save();$('#dlg').close();render()}
-    catch(e){alert('Respaldo no válido')}
+  if($('#bf'))$('#bf').onclick=()=>{
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));
+    a.download='cocoacacao-respaldo.json';
+    a.click();
   };
+  $('#rs').onclick=rDlg;
 }
 $('#btnGrupo').onclick=()=>{unlock();gDlg()};
 $('#btnItem').onclick=()=>{unlock();iDlg()};
