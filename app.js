@@ -7,6 +7,7 @@ let S=load(),filtro=null,ringing=new Set(),ctx=null,keepOsc=null,lock=null,lastB
 
 function fix(d){
   d.cfg=Object.assign({},CFG0,d.cfg||{});
+  d.groups.forEach(g=>{g.mem=g.mem||[]});
   d.items=d.items||[];
   d.items.forEach(i=>{i.cmds=i.cmds||[];i.fired=i.fired||[]});
   return d;
@@ -101,6 +102,7 @@ function limpiar(ids){
     x.cmds=x.cmds.map(c=>({...c,t:c.t.filter(t=>!ids.includes(t))})).filter(c=>c.t.length);
     refired(x);
   });
+  S.groups.forEach(g=>{g.mem=(g.mem||[]).filter(id=>!ids.includes(id))});
 }
 
 /* ---------- motor de tiempo ---------- */
@@ -169,9 +171,18 @@ document.addEventListener('click',e=>{
   else if(a==='del'){
     if(confirm('¿Borrar "'+it.name+'"?')){S.items=S.items.filter(x=>x!==it);limpiar([id])}else return;
   }
-  else if(a==='gplay')gi.forEach(x=>play(x));
-  else if(a==='gpause')gi.forEach(x=>pause(x));
-  else if(a==='greset')gi.forEach(x=>reset(x));
+  else if(a==='gpause'){
+    /* detiene los que están corriendo y los anota para el próximo ▶ */
+    const run=gi.filter(x=>x.start);
+    if(run.length){gr.mem=run.map(x=>x.id);run.forEach(x=>pause(x))}
+  }
+  else if(a==='gplay'){
+    /* reanuda solo los anotados al pausar; si no hay anotados, inicia todos */
+    const ids=(gr.mem||[]).filter(x=>gi.some(y=>y.id===x));
+    (ids.length?gi.filter(x=>ids.includes(x.id)):gi).forEach(x=>play(x));
+    gr.mem=[];
+  }
+  else if(a==='greset'){gi.forEach(x=>reset(x));gr.mem=[]}
   else if(a==='gedit'){gDlg(gr);return}
   else if(a==='gdel'){
     if(confirm('¿Borrar el grupo "'+gr.name+'" y sus '+gi.length+' reloj(es)?')){
@@ -207,61 +218,57 @@ function gDlg(g){
     ()=>{
       const n=$('#n').value.trim();if(!n)return false;
       if(g){g.name=n;g.color=$('#c').value}
-      else S.groups.push({id:uid(),name:n,color:$('#c').value});
+      else S.groups.push({id:uid(),name:n,color:$('#c').value,mem:[]});
       save();render();
     });
 }
 
-/* ----- editor de comandos con selección por grupos ----- */
+/* ----- editor de comandos: un desplegable por grupo ----- */
 const WH=[['manual','⚡ Al tocar su botón ⚡'],['start','Al iniciar'],['pause','Al pausar'],['reset','Al reiniciar'],['finish','Al terminar (temporizador)'],['at','Al transcurrir…'],['rem','Cuando falten… (temporizador)']];
 const AC=[['start','Iniciar'],['pause','Pausar'],['reset','Reiniciar'],['toggle','Alternar (iniciar/pausar)']];
-function gsOf(c){
-  if(Array.isArray(c.gs))return c.gs.filter(id=>S.groups.some(g=>g.id===id));
-  return S.groups.filter(g=>S.items.some(x=>x.g===g.id&&(c.t||[]).includes(x.id))).map(g=>g.id);
-}
-function listaHTML(t,gs){
-  const grp=S.groups.filter(g=>gs.includes(g.id));
-  if(!grp.length)return '<small>Marca uno o más grupos para ver sus relojes.</small>';
-  return grp.map(g=>{
-    const its=S.items.filter(x=>x.g===g.id);
-    if(!its.length)return '<div class="gt2"><b>'+esc(g.name)+'</b> <small>(sin relojes)</small></div>';
-    const todos=its.every(x=>t.includes(x.id));
-    return '<div class="gt2"><label class="ck"><input type="checkbox" class="ga" data-g="'+g.id+'"'+(todos?' checked':'')+'><b>Todo «'+esc(g.name)+'»</b></label>'+
-      its.map(x=>'<label class="ck ind"><input type="checkbox" class="tk" value="'+x.id+'"'+(t.includes(x.id)?' checked':'')+'>'+esc(x.name)+'</label>').join('')+'</div>';
-  }).join('');
-}
 function cmHTML(list){
   return list.map(c=>{
-    const mm=Math.floor((c.at||0)/60),ss=(c.at||0)%60,gs=gsOf(c),t=c.t||[];
-    return '<div class="cm" data-t="'+esc(JSON.stringify(t))+'">'+
+    const mm=Math.floor((c.at||0)/60),ss=(c.at||0)%60,t=c.t||[],ab=c.ab||[];
+    const grupos=S.groups.map(g=>{
+      const its=S.items.filter(x=>x.g===g.id);
+      const abierto=ab.includes(g.id);
+      return '<div class="gx" data-g="'+g.id+'">'+
+        '<button type="button" class="gb"><span><span class="fl">'+(abierto?'▾':'▸')+'</span> '+esc(g.name)+'</span><small class="n"></small></button>'+
+        '<div class="gbody" style="display:'+(abierto?'block':'none')+'">'+
+        (its.length
+          ?'<label class="ck"><input type="checkbox" class="ga"><b>Todo el grupo</b></label>'+
+            its.map(x=>'<label class="ck ind"><input type="checkbox" class="tk" value="'+x.id+'"'+(t.includes(x.id)?' checked':'')+'>'+(x.type==='timer'?'⏳ ':'⏱ ')+esc(x.name)+'</label>').join('')
+          :'<small>Sin relojes</small>')+
+        '</div></div>';
+    }).join('');
+    return '<div class="cm">'+
     '<label>Cuándo<select class="w">'+WH.map(o=>'<option value="'+o[0]+'"'+(o[0]===c.w?' selected':'')+'>'+o[1]+'</option>').join('')+'</select></label>'+
     '<div class="tm hms" style="display:'+((c.w==='at'||c.w==='rem')?'flex':'none')+'"><input class="mi" type="number" min="0" placeholder="min" value="'+mm+'"><input class="se" type="number" min="0" placeholder="seg" value="'+ss+'"></div>'+
     '<label>Acción<select class="a">'+AC.map(o=>'<option value="'+o[0]+'"'+(o[0]===c.a?' selected':'')+'>'+o[1]+'</option>').join('')+'</select></label>'+
-    '<details'+(t.length?'':' open')+'><summary>Sobre qué relojes (0)</summary>'+
-    '<div class="gl">1) Marca los grupos · 2) elige los relojes</div>'+
-    '<div class="gchips">'+S.groups.map(g=>'<label class="chipc"><input type="checkbox" class="gv" value="'+g.id+'"'+(gs.includes(g.id)?' checked':'')+'><span>'+esc(g.name)+'</span><small class="n"></small></label>').join('')+'</div>'+
-    '<div class="lst"></div></details>'+
+    '<details'+(c.dop?' open':'')+'><summary>Sobre qué relojes (0)</summary>'+(S.groups.length?grupos:'<small>Aún no hay grupos</small>')+'</details>'+
     '<button class="rm" type="button">Quitar comando</button></div>';
   }).join('');
 }
-function refrescarRow(row){
-  const t=JSON.parse(row.dataset.t||'[]').filter(id=>S.items.some(i=>i.id===id));
-  row.dataset.t=JSON.stringify(t);
-  const gs=[...row.querySelectorAll('.gv:checked')].map(x=>x.value);
-  row.querySelector('.lst').innerHTML=listaHTML(t,gs);
-  row.querySelectorAll('.gv').forEach(x=>{
-    const n=S.items.filter(i=>i.g===x.value&&t.includes(i.id)).length;
-    x.closest('label').querySelector('.n').textContent=n?' ('+n+')':'';
+function cuentas(row){
+  let tot=0;
+  row.querySelectorAll('.gx').forEach(gx=>{
+    const todos=gx.querySelectorAll('.tk'),on=gx.querySelectorAll('.tk:checked');
+    gx.querySelector('.n').textContent='('+on.length+'/'+todos.length+')';
+    const ga=gx.querySelector('.ga');
+    if(ga){ga.checked=todos.length>0&&on.length===todos.length;ga.indeterminate=on.length>0&&on.length<todos.length}
+    gx.querySelector('.gb').classList.toggle('sel',on.length>0);
+    tot+=on.length;
   });
-  row.querySelector('summary').textContent='Sobre qué relojes ('+t.length+')';
+  row.querySelector('summary').textContent='Sobre qué relojes ('+tot+')';
 }
 function cmCollect(){
   return [...document.querySelectorAll('#cm .cm')].map(r=>({
     w:r.querySelector('.w').value,
     at:(+r.querySelector('.mi').value||0)*60+(+r.querySelector('.se').value||0),
     a:r.querySelector('.a').value,
-    t:JSON.parse(r.dataset.t||'[]'),
-    gs:[...r.querySelectorAll('.gv:checked')].map(x=>x.value)
+    t:[...r.querySelectorAll('.tk:checked')].map(x=>x.value),
+    ab:[...r.querySelectorAll('.gx')].filter(g=>g.querySelector('.gbody').style.display!=='none').map(g=>g.dataset.g),
+    dop:r.querySelector('details').open
   }));
 }
 function iDlg(i){
@@ -281,7 +288,7 @@ function iDlg(i){
       const dur=(+$('#h').value*3600+ +$('#m').value*60+ +$('#s').value)*1000;
       if(type==='timer'&&dur<=0){alert('Pon una duración');return false}
       const tags=$('#tg').value.split(',').map(x=>x.trim().replace(/^#/,'')).filter(Boolean);
-      const cmds=cmCollect().filter(c=>c.t.length);
+      const cmds=cmCollect().filter(c=>c.t.length).map(c=>({w:c.w,at:c.at,a:c.a,t:c.t}));
       if(i){
         if(i.type!==type){i.acc=0;i.start=null;i.done=false;i.fired=[];ringing.delete(i.id)}
         Object.assign(i,{type,name:n,g:$('#g').value,tags,dur,cmds});
@@ -299,7 +306,7 @@ function iDlg(i){
   let cm=i?JSON.parse(JSON.stringify(i.cmds||[])):[];
   const pintar=()=>{
     $('#cm').innerHTML=cmHTML(cm);
-    document.querySelectorAll('#cm .cm').forEach(refrescarRow);
+    document.querySelectorAll('#cm .cm').forEach(cuentas);
   };
   $('#cm').onchange=e=>{
     const el=e.target,row=el.closest('.cm');if(!row)return;
@@ -307,22 +314,25 @@ function iDlg(i){
       row.querySelector('.tm').style.display=(el.value==='at'||el.value==='rem')?'flex':'none';
       return;
     }
-    let t=JSON.parse(row.dataset.t||'[]');
-    if(el.classList.contains('tk')){
-      t=el.checked?[...new Set([...t,el.value])]:t.filter(x=>x!==el.value);
-    }else if(el.classList.contains('ga')){
-      const ids=S.items.filter(x=>x.g===el.dataset.g).map(x=>x.id);
-      t=el.checked?[...new Set([...t,...ids])]:t.filter(x=>!ids.includes(x));
-    }else if(!el.classList.contains('gv'))return;
-    row.dataset.t=JSON.stringify(t);
-    refrescarRow(row);
+    if(el.classList.contains('ga')){
+      el.closest('.gx').querySelectorAll('.tk').forEach(x=>{x.checked=el.checked});
+    }else if(!el.classList.contains('tk'))return;
+    cuentas(row);
   };
   $('#cm').onclick=e=>{
+    const gb=e.target.closest('.gb');
+    if(gb){
+      const cuerpo=gb.parentElement.querySelector('.gbody');
+      const abrir=cuerpo.style.display==='none';
+      cuerpo.style.display=abrir?'block':'none';
+      gb.querySelector('.fl').textContent=abrir?'▾':'▸';
+      return;
+    }
     const b=e.target.closest('.rm');if(!b)return;
     const k=[...document.querySelectorAll('#cm .cm')].indexOf(b.closest('.cm'));
     cm=cmCollect();cm.splice(k,1);pintar();
   };
-  $('#addc').onclick=()=>{cm=cmCollect();cm.push({w:'manual',at:60,a:'start',t:[],gs:[]});pintar()};
+  $('#addc').onclick=()=>{cm=cmCollect();cm.push({w:'manual',at:60,a:'start',t:[],ab:[],dop:true});pintar()};
   pintar();
 }
 
@@ -429,7 +439,9 @@ function render(){
   }).join('');
   $('#lista').innerHTML=S.groups.map(g=>{
     const its=S.items.filter(i=>i.g===g.id&&(!filtro||i.tags.includes(filtro)));
-    return '<section style="--c:'+g.color+'"><div class="gh"><h2>'+esc(g.name)+'</h2><div>'+
+    const espera=(g.mem||[]).length;
+    return '<section style="--c:'+g.color+'"><div class="gh"><div><h2>'+esc(g.name)+'</h2>'+
+      (espera?'<small class="mem">⏸ '+espera+' en espera</small>':'')+'</div><div>'+
       '<button data-a="gplay" data-id="'+g.id+'">▶</button> <button data-a="gpause" data-id="'+g.id+'">⏸</button> '+
       '<button data-a="greset" data-id="'+g.id+'">⟲</button> <button data-a="gedit" data-id="'+g.id+'">✏️</button> '+
       '<button data-a="gdel" data-id="'+g.id+'">🗑</button></div></div>'+
