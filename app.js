@@ -105,22 +105,29 @@ function limpiar(ids){
   S.groups.forEach(g=>{g.mem=(g.mem||[]).filter(id=>!ids.includes(id))});
 }
 
-/* ---------- motor de tiempo ---------- */
-function play(i){
+/* ---------- motor de tiempo ----------
+   quiet=true -> no dispara comandos (lo usan los botones generales de grupo) */
+function quitarMem(i){
+  const g=S.groups.find(x=>x.id===i.g);
+  if(g)g.mem=(g.mem||[]).filter(id=>id!==i.id);
+}
+function play(i,quiet){
   if(i.start)return;
   if(i.type==='timer'&&elapsed(i)>=i.dur)i.acc=0;
   if(i.acc===0)i.fired=[];
   i.start=Date.now();i.done=false;ringing.delete(i.id);
-  emit(i,'start');
+  quitarMem(i);
+  if(!quiet)emit(i,'start');
 }
-function pause(i){
+function pause(i,quiet){
   if(!i.start)return;
   i.acc=elapsed(i);i.start=null;
-  emit(i,'pause');
+  if(!quiet)emit(i,'pause');
 }
-function reset(i){
+function reset(i,quiet){
   i.acc=0;i.start=null;i.done=false;i.fired=[];ringing.delete(i.id);
-  emit(i,'reset');
+  quitarMem(i);
+  if(!quiet)emit(i,'reset');
 }
 function push(){
   if(!window.AndroidBridge)return;
@@ -172,17 +179,18 @@ document.addEventListener('click',e=>{
     if(confirm('¿Borrar "'+it.name+'"?')){S.items=S.items.filter(x=>x!==it);limpiar([id])}else return;
   }
   else if(a==='gpause'){
-    /* detiene los que están corriendo y los anota para el próximo ▶ */
+    /* pausa en silencio los que corren y los SUMA a la lista de anotados (no borra lo anterior) */
     const run=gi.filter(x=>x.start);
-    if(run.length){gr.mem=run.map(x=>x.id);run.forEach(x=>pause(x))}
+    gr.mem=[...new Set([...(gr.mem||[]).filter(m=>gi.some(y=>y.id===m)),...run.map(x=>x.id)])];
+    run.forEach(x=>pause(x,true));
   }
   else if(a==='gplay'){
-    /* reanuda solo los anotados al pausar; si no hay anotados, inicia todos */
-    const ids=(gr.mem||[]).filter(x=>gi.some(y=>y.id===x));
-    (ids.length?gi.filter(x=>ids.includes(x.id)):gi).forEach(x=>play(x));
+    /* reanuda en silencio solo los anotados; si no hay anotados, no hace nada */
+    const ids=(gr.mem||[]).filter(m=>gi.some(y=>y.id===m));
+    gi.filter(x=>ids.includes(x.id)).forEach(x=>play(x,true));
     gr.mem=[];
   }
-  else if(a==='greset'){gi.forEach(x=>reset(x));gr.mem=[]}
+  else if(a==='greset'){gi.forEach(x=>reset(x,true));gr.mem=[]}
   else if(a==='gedit'){gDlg(gr);return}
   else if(a==='gdel'){
     if(confirm('¿Borrar el grupo "'+gr.name+'" y sus '+gi.length+' reloj(es)?')){
