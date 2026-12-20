@@ -199,7 +199,7 @@ function dialog(title,body,ok){
   d.innerHTML='<h3>'+title+'</h3><div class="f">'+body+'</div><div class="row"><button id="no">Cancelar</button><button id="si" class="p">Guardar</button></div>';
   d.showModal();
   $('#no').onclick=()=>d.close();
-  $('#si').onclick=()=>{if(ok()!==false)d.close()};
+  $('#si').onclick=async()=>{if((await ok())!==false)d.close()};
 }
 function gDlg(g){
   dialog(g?'Editar grupo':'Nuevo grupo',
@@ -211,26 +211,57 @@ function gDlg(g){
       save();render();
     });
 }
+
+/* ----- editor de comandos con selección por grupos ----- */
 const WH=[['manual','⚡ Al tocar su botón ⚡'],['start','Al iniciar'],['pause','Al pausar'],['reset','Al reiniciar'],['finish','Al terminar (temporizador)'],['at','Al transcurrir…'],['rem','Cuando falten… (temporizador)']];
 const AC=[['start','Iniciar'],['pause','Pausar'],['reset','Reiniciar'],['toggle','Alternar (iniciar/pausar)']];
+function gsOf(c){
+  if(Array.isArray(c.gs))return c.gs.filter(id=>S.groups.some(g=>g.id===id));
+  return S.groups.filter(g=>S.items.some(x=>x.g===g.id&&(c.t||[]).includes(x.id))).map(g=>g.id);
+}
+function listaHTML(t,gs){
+  const grp=S.groups.filter(g=>gs.includes(g.id));
+  if(!grp.length)return '<small>Marca uno o más grupos para ver sus relojes.</small>';
+  return grp.map(g=>{
+    const its=S.items.filter(x=>x.g===g.id);
+    if(!its.length)return '<div class="gt2"><b>'+esc(g.name)+'</b> <small>(sin relojes)</small></div>';
+    const todos=its.every(x=>t.includes(x.id));
+    return '<div class="gt2"><label class="ck"><input type="checkbox" class="ga" data-g="'+g.id+'"'+(todos?' checked':'')+'><b>Todo «'+esc(g.name)+'»</b></label>'+
+      its.map(x=>'<label class="ck ind"><input type="checkbox" class="tk" value="'+x.id+'"'+(t.includes(x.id)?' checked':'')+'>'+esc(x.name)+'</label>').join('')+'</div>';
+  }).join('');
+}
 function cmHTML(list){
-  const gname=id=>(S.groups.find(g=>g.id===id)||{}).name||'';
   return list.map(c=>{
-    const mm=Math.floor((c.at||0)/60),ss=(c.at||0)%60;
-    return '<div class="cm"><label>Cuándo<select class="w">'+WH.map(o=>'<option value="'+o[0]+'"'+(o[0]===c.w?' selected':'')+'>'+o[1]+'</option>').join('')+'</select></label>'+
+    const mm=Math.floor((c.at||0)/60),ss=(c.at||0)%60,gs=gsOf(c),t=c.t||[];
+    return '<div class="cm" data-t="'+esc(JSON.stringify(t))+'">'+
+    '<label>Cuándo<select class="w">'+WH.map(o=>'<option value="'+o[0]+'"'+(o[0]===c.w?' selected':'')+'>'+o[1]+'</option>').join('')+'</select></label>'+
     '<div class="tm hms" style="display:'+((c.w==='at'||c.w==='rem')?'flex':'none')+'"><input class="mi" type="number" min="0" placeholder="min" value="'+mm+'"><input class="se" type="number" min="0" placeholder="seg" value="'+ss+'"></div>'+
     '<label>Acción<select class="a">'+AC.map(o=>'<option value="'+o[0]+'"'+(o[0]===c.a?' selected':'')+'>'+o[1]+'</option>').join('')+'</select></label>'+
-    '<details><summary>Sobre qué relojes ('+c.t.length+')</summary>'+
-    (S.items.length?S.items.map(x=>'<label class="ck"><input type="checkbox" class="tk" value="'+x.id+'"'+(c.t.includes(x.id)?' checked':'')+'>'+esc(x.name)+' <small>&nbsp;'+esc(gname(x.g))+'</small></label>').join(''):'<small>Aún no hay relojes</small>')+
-    '</details><button class="rm" type="button">Quitar comando</button></div>';
+    '<details'+(t.length?'':' open')+'><summary>Sobre qué relojes (0)</summary>'+
+    '<div class="gl">1) Marca los grupos · 2) elige los relojes</div>'+
+    '<div class="gchips">'+S.groups.map(g=>'<label class="chipc"><input type="checkbox" class="gv" value="'+g.id+'"'+(gs.includes(g.id)?' checked':'')+'><span>'+esc(g.name)+'</span><small class="n"></small></label>').join('')+'</div>'+
+    '<div class="lst"></div></details>'+
+    '<button class="rm" type="button">Quitar comando</button></div>';
   }).join('');
+}
+function refrescarRow(row){
+  const t=JSON.parse(row.dataset.t||'[]').filter(id=>S.items.some(i=>i.id===id));
+  row.dataset.t=JSON.stringify(t);
+  const gs=[...row.querySelectorAll('.gv:checked')].map(x=>x.value);
+  row.querySelector('.lst').innerHTML=listaHTML(t,gs);
+  row.querySelectorAll('.gv').forEach(x=>{
+    const n=S.items.filter(i=>i.g===x.value&&t.includes(i.id)).length;
+    x.closest('label').querySelector('.n').textContent=n?' ('+n+')':'';
+  });
+  row.querySelector('summary').textContent='Sobre qué relojes ('+t.length+')';
 }
 function cmCollect(){
   return [...document.querySelectorAll('#cm .cm')].map(r=>({
     w:r.querySelector('.w').value,
     at:(+r.querySelector('.mi').value||0)*60+(+r.querySelector('.se').value||0),
     a:r.querySelector('.a').value,
-    t:[...r.querySelectorAll('.tk:checked')].map(x=>x.value)
+    t:JSON.parse(r.dataset.t||'[]'),
+    gs:[...r.querySelectorAll('.gv:checked')].map(x=>x.value)
   }));
 }
 function iDlg(i){
@@ -268,16 +299,45 @@ function iDlg(i){
   let cm=i?JSON.parse(JSON.stringify(i.cmds||[])):[];
   const pintar=()=>{
     $('#cm').innerHTML=cmHTML(cm);
-    document.querySelectorAll('#cm .w').forEach(sel=>sel.onchange=()=>{
-      sel.closest('.cm').querySelector('.tm').style.display=(sel.value==='at'||sel.value==='rem')?'flex':'none';
-    });
-    document.querySelectorAll('#cm .rm').forEach((bt,k)=>bt.onclick=()=>{cm=cmCollect();cm.splice(k,1);pintar()});
+    document.querySelectorAll('#cm .cm').forEach(refrescarRow);
   };
-  $('#addc').onclick=()=>{cm=cmCollect();cm.push({w:'manual',at:60,a:'start',t:[]});pintar()};
+  $('#cm').onchange=e=>{
+    const el=e.target,row=el.closest('.cm');if(!row)return;
+    if(el.classList.contains('w')){
+      row.querySelector('.tm').style.display=(el.value==='at'||el.value==='rem')?'flex':'none';
+      return;
+    }
+    let t=JSON.parse(row.dataset.t||'[]');
+    if(el.classList.contains('tk')){
+      t=el.checked?[...new Set([...t,el.value])]:t.filter(x=>x!==el.value);
+    }else if(el.classList.contains('ga')){
+      const ids=S.items.filter(x=>x.g===el.dataset.g).map(x=>x.id);
+      t=el.checked?[...new Set([...t,...ids])]:t.filter(x=>!ids.includes(x));
+    }else if(!el.classList.contains('gv'))return;
+    row.dataset.t=JSON.stringify(t);
+    refrescarRow(row);
+  };
+  $('#cm').onclick=e=>{
+    const b=e.target.closest('.rm');if(!b)return;
+    const k=[...document.querySelectorAll('#cm .cm')].indexOf(b.closest('.cm'));
+    cm=cmCollect();cm.splice(k,1);pintar();
+  };
+  $('#addc').onclick=()=>{cm=cmCollect();cm.push({w:'manual',at:60,a:'start',t:[],gs:[]});pintar()};
   pintar();
+}
+
+/* ----- respaldo ----- */
+function leerArchivo(f){
+  return new Promise((ok,mal)=>{
+    const r=new FileReader();
+    r.onload=()=>ok(String(r.result||''));
+    r.onerror=()=>mal(r.error);
+    r.readAsText(f);
+  });
 }
 function leer(t){
   t=String(t||'').replace(/[\u200B-\u200D\uFEFF]/g,'').trim();
+  if(!t)return{error:'El texto está vacío (0 caracteres). Si elegiste un archivo, puede estar vacío: vuelve a generar el respaldo en la app original.'};
   const a=t.indexOf('{'),b=t.lastIndexOf('}');
   if(a<0||b<a)return{error:'No encontré un respaldo en el texto ('+t.length+' caracteres). Debe empezar con { y terminar con }.'};
   const cuerpo=t.slice(a,b+1);
@@ -295,15 +355,32 @@ function leer(t){
 function rDlg(){
   const nat=!!window.AndroidBridge;
   dialog('Restaurar respaldo',
-    '<label>Pega aquí el respaldo<textarea id="rt" rows="8" style="width:100%;font-size:13px;background:#1e130e;color:inherit;border:1px solid #5d4037;border-radius:8px;padding:8px"></textarea></label>'+
+    '<label>Pega aquí el respaldo<textarea id="rt" rows="7" style="width:100%;font-size:13px;background:#1e130e;color:inherit;border:1px solid #5d4037;border-radius:8px;padding:8px"></textarea></label>'+
     (nat?'':'<label>…o elige el archivo .json<input id="rf" type="file" accept=".json,.txt,application/json,text/plain"></label>')+
-    '<p id="re" style="color:#ef9a9a;font-size:13px"></p>',
-    ()=>{
-      const r=leer($('#rt').value);
-      if(r.error){$('#re').textContent=r.error;return false}
+    '<p id="ri" style="font-size:13px"></p><p id="re" style="color:#ef9a9a;font-size:13px"></p>',
+    async()=>{
+      $('#re').textContent='';
+      let txt=$('#rt').value;
+      const f=$('#rf')&&$('#rf').files[0];
+      let origen='';
+      if(!txt.trim()&&f){
+        origen='Archivo «'+f.name+'» ('+f.size+' bytes). ';
+        try{txt=await leerArchivo(f)}
+        catch(e){$('#re').textContent=origen+'No pude leerlo: '+e;return false}
+      }
+      const r=leer(txt);
+      if(r.error){$('#re').textContent=origen+r.error;return false}
       S=r.d;save();render();
     });
-  if($('#rf'))$('#rf').onchange=async e=>{const f=e.target.files[0];if(f)$('#rt').value=await f.text()};
+  if($('#rf'))$('#rf').onchange=async()=>{
+    const f=$('#rf').files[0];if(!f)return;
+    $('#re').textContent='';
+    try{
+      const t=await leerArchivo(f);
+      $('#rt').value=t;
+      $('#ri').textContent='Archivo leído: «'+f.name+'», '+t.length+' caracteres. Toca Guardar.';
+    }catch(e){$('#re').textContent='No pude leer el archivo: '+e}
+  };
 }
 function aDlg(){
   const c=S.cfg,nat=!!window.AndroidBridge;
@@ -327,10 +404,12 @@ function aDlg(){
     catch(e){prompt('Copia este respaldo:',j)}
   };
   if($('#bf'))$('#bf').onclick=()=>{
+    const j=JSON.stringify(S);
     const a=document.createElement('a');
-    a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));
+    a.href=URL.createObjectURL(new Blob([j],{type:'application/json'}));
     a.download='cocoacacao-respaldo.json';
     a.click();
+    alert('Respaldo guardado ('+j.length+' caracteres). Búscalo en Descargas como cocoacacao-respaldo.json');
   };
   $('#rs').onclick=rDlg;
 }
